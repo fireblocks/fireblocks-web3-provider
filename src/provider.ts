@@ -3,7 +3,6 @@ import { Fireblocks, TransactionOperation, TransactionStateEnum, TransferPeerPat
 import { getAssetByChain, promiseToFunction, normalizeAddress } from "./utils";
 import { readFileSync } from "fs";
 import { ApiBaseUrl, ChainId, FeeLevel, FireblocksProviderConfig, ProviderRpcError, RawMessageType, RequestArguments } from "./types";
-import { formatEther, formatUnits } from "@ethersproject/units";
 import { DEBUG_NAMESPACE_ENHANCED_ERROR_HANDLING, DEBUG_NAMESPACE_REQUESTS_AND_RESPONSES, DEBUG_NAMESPACE_TX_STATUS_CHANGES, FINAL_SUCCESSFUL_TRANSACTION_STATES, FINAL_TRANSACTION_STATES } from "./constants";
 import * as ethers from "ethers"
 import { NativeMetaTransaction__factory } from "./contracts/factories"
@@ -11,14 +10,23 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 import { formatJsonRpcRequest, formatJsonRpcResult } from "./jsonRpcUtils";
 import { version as SDK_VERSION } from "../package.json";
 import Debug from "debug";
-import { AxiosProxyConfig } from "axios";
-const HttpProvider = require("web3-providers-http");
+import axios, { AxiosProxyConfig } from "axios";
+import http from "http";
+import https from "https";
 const logTransactionStatusChange = Debug(DEBUG_NAMESPACE_TX_STATUS_CHANGES);
 const logEnhancedErrorHandling = Debug(DEBUG_NAMESPACE_ENHANCED_ERROR_HANDLING);
 const logRequestsAndResponses = Debug(DEBUG_NAMESPACE_REQUESTS_AND_RESPONSES);
 
 
-export class FireblocksWeb3Provider extends HttpProvider {
+export class FireblocksWeb3Provider {
+  public host: string;
+  public connected = false;
+  public agent?: {
+    http: HttpsProxyAgent<string>;
+    https: HttpsProxyAgent<string>;
+  };
+  private httpAgent?: http.Agent;
+  private httpsAgent?: https.Agent;
   private fireblocksApiClient: Fireblocks;
   private config: FireblocksProviderConfig;
   private headers: { name: string, value: string }[] = [];
@@ -76,7 +84,7 @@ export class FireblocksWeb3Provider extends HttpProvider {
       );
     }
 
-    super(config.rpcUrl || asset.rpcUrl)
+    this.host = config.rpcUrl || asset.rpcUrl || "http://localhost:8545";
 
     this.config = config
     this.headers = headers;
@@ -86,6 +94,11 @@ export class FireblocksWeb3Provider extends HttpProvider {
         http: proxyAgent,
         https: proxyAgent
       }
+    }
+    if (this.isHttpsHost()) {
+      this.httpsAgent = new https.Agent({ keepAlive: true });
+    } else {
+      this.httpAgent = new http.Agent({ keepAlive: true });
     }
     this.fireblocksApiClient = new Fireblocks({
       apiKey: config.apiKey,
@@ -218,7 +231,11 @@ export class FireblocksWeb3Provider extends HttpProvider {
 
   // Called by the constructor in case rpcUrl is provided, and chainId not
   private async populateAssetAndChainId() {
-    const chainId = (await util.promisify<any, any>(super.send).bind(this)(formatJsonRpcRequest('eth_chainId', []))).result
+    const chainId = (
+      await util.promisify<any, any>(this.forwardRpc).bind(this)(
+        formatJsonRpcRequest("eth_chainId", [])
+      )
+    ).result;
     this.chainId = Number(chainId)
 
     if (!this.assetId) {
@@ -403,7 +420,9 @@ export class FireblocksWeb3Provider extends HttpProvider {
             })
 
           default:
-            const jsonRpcResponse = await util.promisify<any, any>(super.send).bind(this)(payload)
+            const jsonRpcResponse = await util
+              .promisify<any, any>(this.forwardRpc)
+              .bind(this)(payload);
 
             if (jsonRpcResponse.error) {
               if (payload.method == 'eth_estimateGas') {
@@ -474,6 +493,65 @@ export class FireblocksWeb3Provider extends HttpProvider {
     callback: (error: any, response: any) => void
   ): void {
     this.send(payload, callback);
+  }
+  public disconnect(): void {
+    // No-op, kept for compatibility with the former HttpProvider base class
+  }
+  public supportsSubscriptions(): boolean {
+    return false;
+  }
+  private isHttpsHost(): boolean {
+    return this.host.substring(0, 5) === "https";
+  }
+  // Forwards a JSON-RPC payload to the node (rpcUrl) over HTTP(S)
+  private forwardRpc(
+    payload: any,
+    callback: (error: any, response: any) => void
+  ): void {
+    const headers: { [name: string]: string } = {};
+    this.headers.forEach((header) => {
+      headers[header.name] = header.value;
+    });
+    if (!headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    axios
+      .post(this.host, JSON.stringify(payload), {
+        headers,
+        httpAgent: this.agent ? this.agent.http : this.httpAgent,
+        httpsAgent: this.agent ? this.agent.https : this.httpsAgent,
+        // The node's JSON-RPC error body must be delivered whatever the HTTP status
+        validateStatus: () => true,
+        // Parse the body explicitly, axios otherwise returns invalid JSON as a string
+        transformResponse: (data) => data,
+        // Proxying is configured through proxyPath only, never through environment variables
+        proxy: false,
+      })
+      .then(
+        (response) => {
+          let body: any;
+          try {
+            body = JSON.parse(response.data);
+          } catch {
+            callback(
+              new Error(
+                `Invalid JSON RPC response: ${JSON.stringify(response.data)}`
+              ),
+              undefined
+            );
+            return;
+          }
+          callback(null, body);
+        },
+        () => {
+          callback(
+            new Error(
+              `CONNECTION ERROR: Couldn't connect to node ${this.host}.`
+            ),
+            undefined
+          );
+        }
+      );
   }
 
   public async request(
@@ -585,9 +663,9 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
     const vaultAccountId = this.getVaultAccountIdAndValidateExistence(transaction.from, `Transaction sent from an unsupported address: `);
 
     const { gas, gasPrice, maxPriorityFeePerGas, maxFeePerGas } = transaction;
-    const fee = formatUnits(gasPrice || 0, "gwei");
-    const maxFee = formatUnits(maxFeePerGas || 0, "gwei");
-    const priorityFee = formatUnits(maxPriorityFeePerGas || 0, "gwei");
+    const fee = ethers.formatUnits(gasPrice || 0, "gwei");
+    const maxFee = ethers.formatUnits(maxFeePerGas || 0, "gwei");
+    const priorityFee = ethers.formatUnits(maxPriorityFeePerGas || 0, "gwei");
     // if both are provided prefer eip 1559 fees
     const isEip1559Fees: boolean = (Boolean(maxFee) && Boolean(maxPriorityFeePerGas) && Boolean(gas));
     const isLegacyFees: boolean = (Boolean(gasPrice) && Boolean(gas)) && !isEip1559Fees;
@@ -607,7 +685,7 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
       destination: this.getDestination(transaction.to),
       note: this.note,
       externalTxId: !this.externalTxId ? undefined : (typeof this.externalTxId == 'function' ? this.externalTxId() : this.externalTxId),
-      amount: formatEther(transaction.value?.toString() || "0"),
+      amount: ethers.formatEther(transaction.value?.toString() || "0"),
       extraParameters: transaction.data ? {
         contractCallData: transaction.data
       } : undefined,
