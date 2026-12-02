@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file. Dates are displayed in UTC.
 
+#### Unreleased
+
+**Breaking changes**
+
+- `FireblocksWeb3Provider` no longer extends web3.js's `HttpProvider`. JSON-RPC calls to the node are now sent with `axios`. Still available: `host`, `connected`, `disconnect()`, `supportsSubscriptions()`, `send()`, `sendAsync()` and `request()`. The `timeout` and `withCredentials` members inherited from `HttpProvider` are gone, and `provider instanceof HttpProvider` is no longer `true`.
+- When `proxyPath` is set, JSON-RPC calls to the node now go through that proxy on Node 18 and later. Before, only Fireblocks API calls did, because the built-in `fetch` ignores the proxy agent. The proxy must allow `CONNECT` to the RPC host. If it does not, or it is unreachable, RPC calls now fail with a connection error instead of bypassing it.
+- The error for a node response that is not JSON now includes the start of the response body.
+
+**Security**
+
+- Removed `web3-providers-http` and, with it, the web3.js 1.x packages it pulled in (`web3-core-helpers`, `web3-eth-iban`, `web3-utils`) and their dependencies `ethereumjs-util` and `rlp`. web3.js is no longer maintained, and these packages were licensed under LGPL-3.0 and MPL-2.0. The production dependencies now use permissive licenses only (MIT, BSD-3-Clause, Apache-2.0, ISC, 0BSD).
+- Removed `@ethersproject/units`. Fee and amount formatting now uses `ethers` v6, which was already a dependency, with identical results.
+- Raised the minimum `axios` version to `^1.21.0`. JSON-RPC calls are now sent with it directly, and earlier 1.x releases have published advisories, for example GHSA-m8m8-qj5v-23w3.
+
 #### [v1.5.1](https://github.com/fireblocks/fireblocks-web3-provider/compare/v1.5.0...v1.5.1)
 
 > 12 November 2026
