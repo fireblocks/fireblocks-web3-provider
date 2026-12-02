@@ -24,8 +24,9 @@
   "scripts": {
     "lint:fix": "prettier --write 'src/**/*.{js,ts}' 'test/**/*.{js,ts}' && tslint --fix --config tslint.json --project tsconfig.json",
     "lint": "tslint --config tslint.json --project tsconfig.json",
-    "test": "mocha --exit --exclude 'test/gasless/*.test.ts' --recursive 'test/**/*.test.ts'",
+    "test": "mocha --exit --exclude 'test/gasless/*.test.ts' --exclude 'test/remote/*.test.ts' --recursive 'test/**/*.test.ts'",
     "test:gasless": "mocha --exit --recursive 'test/gasless/*.test.ts'",
+    "test:remote": "mocha --exit 'test/remote/*.test.ts'",
     "build": "tsc",
     "watch": "tsc -w",
     "prepublishOnly": "npm run build",
