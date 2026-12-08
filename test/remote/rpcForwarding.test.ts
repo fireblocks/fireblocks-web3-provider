@@ -116,6 +116,8 @@ describe("RPC forwarding — against a remote node", function () {
     agent.destroy();
 
     expect(agent.requestCount, "the configured agent must carry the node requests").to.be.greaterThan(0);
-    expect(agent.connectionCount, "keep-alive: sequential requests share one connection").to.equal(1);
+    // A remote node or its load balancer may close an idle socket between requests, so do not require exactly one
+    // connection. Fewer connections than requests is enough to show that keep-alive reuse happens.
+    expect(agent.connectionCount, "keep-alive: at least one connection is reused across the 3 requests").to.be.lessThan(3);
   });
 });

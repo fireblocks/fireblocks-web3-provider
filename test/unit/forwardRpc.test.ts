@@ -221,18 +221,23 @@ describe("RPC forwarding — public API against a local node", function () {
     });
 
     it("keeps concurrent requests apart: each call gets its own response", async function () {
+      const methods = ["eth_blockNumber", "eth_gasPrice", "net_version", "eth_getBlockByNumber", "web3_clientVersion"];
+      // Deterministic reverse-order delays: the first request gets the longest delay, so the responses
+      // always arrive in the opposite order to the requests.
       respond = (res, entry) => {
         const { method } = JSON.parse(entry.body);
-        setTimeout(() => jsonResponse(200, { jsonrpc: "2.0", id: 1, result: `echo:${method}` })(res, entry), Math.random() * 20);
+        const delayMs = (methods.length - methods.indexOf(method)) * 10;
+        setTimeout(() => jsonResponse(200, { jsonrpc: "2.0", id: 1, result: `echo:${method}` })(res, entry), delayMs);
       };
       const provider = createProvider();
-      const methods = ["eth_blockNumber", "eth_gasPrice", "net_version", "eth_getBlockByNumber", "web3_clientVersion"];
       const results = await Promise.all(methods.map((method) => provider.request({ method, params: [] })));
 
       expect(results).to.deep.equal(methods.map((method) => `echo:${method}`));
     });
 
-    it("forwards a JSON-RPC batch (array payload) to the node unchanged", async function () {
+    // This pins only the outgoing request body. It is not batch support: send() treats the node's reply as a
+    // single response object, so the batch response is not delivered to the callback and is ignored here.
+    it("sends a JSON-RPC batch (array payload) to the node unchanged", async function () {
       const batch = [
         { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
         { jsonrpc: "2.0", id: 2, method: "eth_gasPrice", params: [] },
