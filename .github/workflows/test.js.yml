@@ -7,13 +7,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # The integration tests share one API key and send real transactions, so run one Node version at a time
+      max-parallel: 1
+      matrix:
+        node-version: ['22', '24', '26']
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '16.14.2'
+          node-version: ${{ matrix.node-version }}
           registry-url: 'https://registry.npmjs.org'
       - run: npm install
       - run: npm test
