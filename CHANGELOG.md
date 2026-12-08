@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file. Dates are d
 - When `proxyPath` is set, JSON-RPC calls to the node now go through that proxy on Node 18 and later. Before, only Fireblocks API calls did, because the built-in `fetch` ignores the proxy agent. The proxy must allow `CONNECT` to the RPC host. If it does not, or it is unreachable, RPC calls now fail with a connection error instead of bypassing it.
 - The error for a node response that is not JSON now includes the start of the response body (the first 200 characters, followed by `…` when it is longer).
 - JSON-RPC requests to the node now send `User-Agent: fireblocks-web3-provider/<version>`. Before, it was `node` (Node 18 and later) or `node-fetch/1.0 (+https://github.com/bitinn/node-fetch)` (Node 16). Only the SDK name and version are sent, never the `userAgent` prefix from your configuration. `Accept` is now `application/json, text/plain, */*` instead of `*/*`. This only matters if an RPC provider or firewall filters on these headers.
+- Added `"engines": { "node": ">=22" }`. Node 22, 24 and 26 are the versions we test and the ones that still receive security and root-certificate updates. npm warns when the package is installed on an older Node, and refuses only when `engine-strict` is set. Older versions are no longer tested or supported.
 
 **Improvements**
 
