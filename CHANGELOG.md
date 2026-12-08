@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file. Dates are d
 
 **Improvements**
 
-- A connection failure keeps its message (`CONNECTION ERROR: Couldn't connect to node …`) and now also carries the underlying reason (DNS, TLS, proxy or timeout) as `error.cause`, with a `code` and a `message`. The request headers, which may hold credentials from the `rpcUrl`, are not included.
+- A connection failure keeps its message (`CONNECTION ERROR: Couldn't connect to node …`) and now also carries the underlying reason (DNS, TLS, proxy or timeout) as `error.cause`, with a `code` and a `message`. Only the code and message are included, not the request.
 - `provider.agent` is typed as `{ http: http.Agent; https: http.Agent }`, so a plain `http.Agent` / `https.Agent` can be assigned without a cast.
 - A scheme in capital letters in the `rpcUrl` (for example `HTTPS://…`) now gets the keep-alive HTTPS agent too.
 
