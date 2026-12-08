@@ -13,6 +13,8 @@ import Debug from "debug";
 import axios, { AxiosProxyConfig } from "axios";
 import http from "http";
 import https from "https";
+// How much of a non-JSON node response is kept in the error message
+const MAX_INVALID_RESPONSE_CHARS = 200;
 const logTransactionStatusChange = Debug(DEBUG_NAMESPACE_TX_STATUS_CHANGES);
 const logEnhancedErrorHandling = Debug(DEBUG_NAMESPACE_ENHANCED_ERROR_HANDLING);
 const logRequestsAndResponses = Debug(DEBUG_NAMESPACE_REQUESTS_AND_RESPONSES);
@@ -21,9 +23,10 @@ const logRequestsAndResponses = Debug(DEBUG_NAMESPACE_REQUESTS_AND_RESPONSES);
 export class FireblocksWeb3Provider {
   public host: string;
   public connected = false;
+  // Agents used for the RPC calls. Set from proxyPath, but any http.Agent / https.Agent can be assigned.
   public agent?: {
-    http: HttpsProxyAgent<string>;
-    https: HttpsProxyAgent<string>;
+    http: http.Agent;
+    https: http.Agent;
   };
   private httpAgent?: http.Agent;
   private httpsAgent?: https.Agent;
@@ -501,7 +504,7 @@ export class FireblocksWeb3Provider {
     return false;
   }
   private isHttpsHost(): boolean {
-    return this.host.substring(0, 5) === "https";
+    return this.host.toLowerCase().startsWith("https:");
   }
   // Forwards a JSON-RPC payload to the node (rpcUrl) over HTTP(S)
   private forwardRpc(
@@ -514,6 +517,11 @@ export class FireblocksWeb3Provider {
     });
     if (!headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
+    }
+    // Identify the SDK to the node. Only the SDK name and version are sent: the user-supplied
+    // config.userAgent prefix (see getUserAgent()) is not shared with third-party RPC providers.
+    if (!headers["User-Agent"]) {
+      headers["User-Agent"] = `fireblocks-web3-provider/${SDK_VERSION}`;
     }
     axios
       .post(this.host, JSON.stringify(payload), {
@@ -533,23 +541,34 @@ export class FireblocksWeb3Provider {
           try {
             body = JSON.parse(response.data);
           } catch {
+            // A gateway or load balancer can answer with a large HTML page, so keep only the start of it
+            const text = String(response.data);
+            const max = MAX_INVALID_RESPONSE_CHARS;
+            const start = JSON.stringify(text.slice(0, max));
+            const more = text.length > max ? "…" : "";
             callback(
-              new Error(
-                `Invalid JSON RPC response: ${JSON.stringify(response.data)}`
-              ),
+              new Error(`Invalid JSON RPC response: ${start}${more}`),
               undefined
             );
             return;
           }
           callback(null, body);
         },
-        () => {
-          callback(
-            new Error(
-              `CONNECTION ERROR: Couldn't connect to node ${this.host}.`
-            ),
-            undefined
+        (cause: any) => {
+          // The message stays the same as before, but keep the reason (DNS, TLS, proxy 407, timeout, ...) so that
+          // misconfigurations can be debugged. Only the code and message are kept: the axios error itself also holds
+          // the request headers, which may include credentials.
+          const code = cause && cause.code;
+          const reason: any = new Error(String(cause && cause.message));
+          reason.code = code;
+          const error: any = new Error(
+            `CONNECTION ERROR: Couldn't connect to node ${this.host}.`
           );
+          error.cause = reason;
+          logRequestsAndResponses(
+            `Could not connect to the node: code=${code} message=${reason.message}`
+          );
+          callback(error, undefined);
         }
       );
   }

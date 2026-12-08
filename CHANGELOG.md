@@ -8,7 +8,14 @@ All notable changes to this project will be documented in this file. Dates are d
 
 - `FireblocksWeb3Provider` no longer extends web3.js's `HttpProvider`. JSON-RPC calls to the node are now sent with `axios`. Still available: `host`, `connected`, `disconnect()`, `supportsSubscriptions()`, `send()`, `sendAsync()` and `request()`. The `timeout` and `withCredentials` members inherited from `HttpProvider` are gone, and `provider instanceof HttpProvider` is no longer `true`.
 - When `proxyPath` is set, JSON-RPC calls to the node now go through that proxy on Node 18 and later. Before, only Fireblocks API calls did, because the built-in `fetch` ignores the proxy agent. The proxy must allow `CONNECT` to the RPC host. If it does not, or it is unreachable, RPC calls now fail with a connection error instead of bypassing it.
-- The error for a node response that is not JSON now includes the start of the response body.
+- The error for a node response that is not JSON now includes the start of the response body (the first 200 characters, followed by `…` when it is longer).
+- JSON-RPC requests to the node now send `User-Agent: fireblocks-web3-provider/<version>`. Before, it was `node` (Node 18 and later) or `node-fetch/1.0 (+https://github.com/bitinn/node-fetch)` (Node 16). Only the SDK name and version are sent, never the `userAgent` prefix from your configuration. `Accept` is now `application/json, text/plain, */*` instead of `*/*`. This only matters if an RPC provider or firewall filters on these headers.
+
+**Improvements**
+
+- A connection failure keeps its message (`CONNECTION ERROR: Couldn't connect to node …`) and now also carries the underlying reason (DNS, TLS, proxy or timeout) as `error.cause`, with a `code` and a `message`. The request headers, which may hold credentials from the `rpcUrl`, are not included.
+- `provider.agent` is typed as `{ http: http.Agent; https: http.Agent }`, so a plain `http.Agent` / `https.Agent` can be assigned without a cast.
+- A scheme in capital letters in the `rpcUrl` (for example `HTTPS://…`) now gets the keep-alive HTTPS agent too.
 
 **Security**
 
