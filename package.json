@@ -1,12 +1,15 @@
 {
   "name": "@fireblocks/fireblocks-web3-provider",
-  "version": "1.3.19",
+  "version": "1.5.1",
   "description": "EIP-1193 Compatible Ethereum provider for Fireblocks",
   "repository": "github:fireblocks/fireblocks-web3-provider",
   "author": "Fireblocks",
   "license": "MIT",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
+  "engines": {
+    "node": ">=22"
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -24,8 +27,9 @@
   "scripts": {
     "lint:fix": "prettier --write 'src/**/*.{js,ts}' 'test/**/*.{js,ts}' && tslint --fix --config tslint.json --project tsconfig.json",
     "lint": "tslint --config tslint.json --project tsconfig.json",
-    "test": "mocha --exit --exclude 'test/gasless/*.test.ts' --recursive 'test/**/*.test.ts'",
+    "test": "mocha --exit --exclude 'test/gasless/*.test.ts' --exclude 'test/remote/*.test.ts' --recursive 'test/**/*.test.ts'",
     "test:gasless": "mocha --exit --recursive 'test/gasless/*.test.ts'",
+    "test:remote": "mocha --exit 'test/remote/*.test.ts'",
     "build": "tsc",
     "watch": "tsc -w",
     "prepublishOnly": "npm run build",
@@ -44,7 +48,7 @@
     "@types/node-fetch": "^2.6.2",
     "chai": "4.3.6",
     "dotenv": "^16.0.3",
-    "mocha": "^10.8.2",
+    "mocha": "12.0.3",
     "ts-node": "10.8.1",
     "tslint": "6.1.3",
     "tslint-config-prettier": "1.18.0",
@@ -54,15 +58,10 @@
     "web3": "^4.1.2"
   },
   "dependencies": {
-    "@ethersproject/units": "^5.7.0",
-    "axios": "^1.7.8",
+    "@fireblocks/ts-sdk": "^17.0.0",
+    "axios": "^1.21.0",
     "debug": "^4.3.7",
     "ethers": "^6.13.4",
-    "fireblocks-sdk": "^5.33.0",
-    "https-proxy-agent": "^7.0.5",
-    "web3-providers-http": "1.8.0"
-  },
-  "overrides": {
-    "web3-utils": "4.3.3"
+    "https-proxy-agent": "^7.0.5"
   }
 }

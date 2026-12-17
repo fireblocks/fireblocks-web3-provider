@@ -2,6 +2,61 @@
 
 All notable changes to this project will be documented in this file. Dates are displayed in UTC.
 
+#### Unreleased
+
+**Breaking changes**
+
+- `FireblocksWeb3Provider` no longer extends web3.js's `HttpProvider`. JSON-RPC calls to the node are now sent with `axios`. Still available: `host`, `connected`, `disconnect()`, `supportsSubscriptions()`, `send()`, `sendAsync()` and `request()`. The `timeout` and `withCredentials` members inherited from `HttpProvider` are gone, and `provider instanceof HttpProvider` is no longer `true`.
+- When `proxyPath` is set, JSON-RPC calls to the node now go through that proxy on Node 18 and later. Before, only Fireblocks API calls did, because the built-in `fetch` ignores the proxy agent. The proxy must allow `CONNECT` to the RPC host. If it does not, or it is unreachable, RPC calls now fail with a connection error instead of bypassing it.
+- The error for a node response that is not JSON now includes the start of the response body (the first 200 characters, followed by `…` when it is longer).
+- JSON-RPC requests to the node now send `User-Agent: fireblocks-web3-provider/<version>`. Before, it was `node` (Node 18 and later) or `node-fetch/1.0 (+https://github.com/bitinn/node-fetch)` (Node 16). Only the SDK name and version are sent, never the `userAgent` prefix from your configuration. `Accept` is now `application/json, text/plain, */*` instead of `*/*`. This only matters if an RPC provider or firewall filters on these headers.
+- Added `"engines": { "node": ">=22" }`. Node 22, 24 and 26 are the versions we test and the ones that still receive security and root-certificate updates. npm warns when the package is installed on an older Node, and refuses only when `engine-strict` is set. Older versions are no longer tested or supported.
+
+**Improvements**
+
+- A connection failure keeps its message (`CONNECTION ERROR: Couldn't connect to node …`) and now also carries the underlying reason (DNS, TLS, proxy or timeout) as `error.cause`, with a `code` and a `message`. Only the code and message are included, not the request.
+- `provider.agent` is typed as `{ http: http.Agent; https: http.Agent }`, so a plain `http.Agent` / `https.Agent` can be assigned without a cast.
+- A scheme in capital letters in the `rpcUrl` (for example `HTTPS://…`) now gets the keep-alive HTTPS agent too.
+
+**Security**
+
+- Removed `web3-providers-http` and, with it, the web3.js 1.x packages it pulled in (`web3-core-helpers`, `web3-eth-iban`, `web3-utils`) and their dependencies `ethereumjs-util` and `rlp`. web3.js is no longer maintained, and these packages were licensed under LGPL-3.0 and MPL-2.0. The production dependencies now use permissive licenses only (MIT, BSD-3-Clause, Apache-2.0, ISC, 0BSD).
+- Removed `@ethersproject/units`. Fee and amount formatting now uses `ethers` v6, which was already a dependency, with identical results.
+- Raised the minimum `axios` version to `^1.21.0`. JSON-RPC calls are now sent with it directly, and earlier 1.x releases have published advisories, for example GHSA-m8m8-qj5v-23w3.
+
+#### [v1.5.1](https://github.com/fireblocks/fireblocks-web3-provider/compare/v1.5.0...v1.5.1)
+
+> 12 November 2026
+
+**Fixes**
+
+- Polygon mainnet's default RPC `polygon-rpc.com` no longer allows public access (HTTP 401). The default is now `polygon-bor-rpc.publicnode.com`.
+- Polygon Amoy's default RPC `rpc-amoy.polygon.technology` was retired. The default is now `polygon-amoy-bor-rpc.publicnode.com`.
+
+#### [v1.4.0](https://github.com/fireblocks/fireblocks-web3-provider/compare/v1.3.19...v1.4.0)
+
+> 2 June 2026
+
+**Security**
+
+- Resolves Wiz finding **GHSA-x3ff-w252-2g7j** by removing the transitive `@stablelib/ed25519@1.0.3` dependency. Internally migrated from `fireblocks-sdk` to `@fireblocks/ts-sdk@^17.0.0`.
+
+**Public API**
+
+- The `FireblocksWeb3Provider` class, `FireblocksProviderConfig` shape, and EIP-1193 surface are unchanged. Existing consumer code does not need to change.
+- New public re-export: `FeeLevel` (from `@fireblocks/ts-sdk` — keys are `Low`/`Medium`/`High`, string values unchanged: `"LOW"`/`"MEDIUM"`/`"HIGH"`).
+
+**Notes for consumers**
+
+- `fireblocks-sdk` is no longer a dependency. Consumers who imported it directly should add it to their own `package.json`.
+- TypeScript: the element type of `FINAL_TRANSACTION_STATES` and `FINAL_SUCCESSFUL_TRANSACTION_STATES` is now `TransactionStateEnum` (from `@fireblocks/ts-sdk`) instead of `TransactionStatus` (from `fireblocks-sdk`). Same string values; cast to your existing type if you annotated arrays explicitly.
+
+**Behavioral improvements (silent failures now produce explicit errors)**
+
+- Transaction polling aborts with an error after 5 consecutive Fireblocks API errors. Previously, transient errors were silently retried forever. The transaction itself is not cancelled — it remains live in Fireblocks.
+- `eth_sendTransaction` (and equivalents) now throws an explicit error if Fireblocks returns no transaction id. Previously: would hang polling on an undefined id.
+- Account population (`vaultAccountIds` explicitly configured) and gasless gas-tank initialization now throw explicit errors when Fireblocks returns no deposit address for the configured asset.
+
 #### [v1.3.19](https://github.com/fireblocks/fireblocks-web3-provider/compare/v1.3.18...v1.3.19)
 
 > 30 November 2025

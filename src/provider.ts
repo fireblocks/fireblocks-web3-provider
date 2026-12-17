@@ -1,10 +1,8 @@
 import util from "util";
-import { DestinationTransferPeerPath, FeeLevel, FireblocksSDK, TransactionArguments, TransactionResponse, TransactionStatus } from "fireblocks-sdk";
+import { Fireblocks, TransactionOperation, TransactionStateEnum, TransferPeerPathType, DestinationTransferPeerPath, TransactionRequest, TransactionResponse } from "@fireblocks/ts-sdk";
 import { getAssetByChain, promiseToFunction, normalizeAddress } from "./utils";
 import { readFileSync } from "fs";
-import { ApiBaseUrl, ChainId, FireblocksProviderConfig, ProviderRpcError, RawMessageType, RequestArguments } from "./types";
-import { PeerType, TransactionOperation } from "fireblocks-sdk";
-import { formatEther, formatUnits } from "@ethersproject/units";
+import { ApiBaseUrl, ChainId, FeeLevel, FireblocksProviderConfig, ProviderRpcError, RawMessageType, RequestArguments } from "./types";
 import { DEBUG_NAMESPACE_ENHANCED_ERROR_HANDLING, DEBUG_NAMESPACE_REQUESTS_AND_RESPONSES, DEBUG_NAMESPACE_TX_STATUS_CHANGES, FINAL_SUCCESSFUL_TRANSACTION_STATES, FINAL_TRANSACTION_STATES } from "./constants";
 import * as ethers from "ethers"
 import { NativeMetaTransaction__factory } from "./contracts/factories"
@@ -12,15 +10,27 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 import { formatJsonRpcRequest, formatJsonRpcResult } from "./jsonRpcUtils";
 import { version as SDK_VERSION } from "../package.json";
 import Debug from "debug";
-import { AxiosProxyConfig } from "axios";
-const HttpProvider = require("web3-providers-http");
+import axios, { AxiosProxyConfig } from "axios";
+import http from "http";
+import https from "https";
+// How much of a non-JSON node response is kept in the error message
+const MAX_INVALID_RESPONSE_CHARS = 200;
 const logTransactionStatusChange = Debug(DEBUG_NAMESPACE_TX_STATUS_CHANGES);
 const logEnhancedErrorHandling = Debug(DEBUG_NAMESPACE_ENHANCED_ERROR_HANDLING);
 const logRequestsAndResponses = Debug(DEBUG_NAMESPACE_REQUESTS_AND_RESPONSES);
 
 
-export class FireblocksWeb3Provider extends HttpProvider {
-  private fireblocksApiClient: FireblocksSDK;
+export class FireblocksWeb3Provider {
+  public host: string;
+  public connected = false;
+  // Agents used for the RPC calls. Set from proxyPath, but any http.Agent / https.Agent can be assigned.
+  public agent?: {
+    http: http.Agent;
+    https: http.Agent;
+  };
+  private httpAgent?: http.Agent;
+  private httpsAgent?: https.Agent;
+  private fireblocksApiClient: Fireblocks;
   private config: FireblocksProviderConfig;
   private headers: { name: string, value: string }[] = [];
   private accounts: { [vaultId: number]: string } = {};
@@ -77,7 +87,7 @@ export class FireblocksWeb3Provider extends HttpProvider {
       );
     }
 
-    super(config.rpcUrl || asset.rpcUrl)
+    this.host = config.rpcUrl || asset.rpcUrl || "http://localhost:8545";
 
     this.config = config
     this.headers = headers;
@@ -88,16 +98,23 @@ export class FireblocksWeb3Provider extends HttpProvider {
         https: proxyAgent
       }
     }
-    this.fireblocksApiClient = new FireblocksSDK(
-      this.parsePrivateKey(config.privateKey),
-      config.apiKey,
-      config.apiBaseUrl || ApiBaseUrl.Production,
-      undefined,
-      {
+    if (this.isHttpsHost()) {
+      this.httpsAgent = new https.Agent({ keepAlive: true });
+    } else {
+      this.httpAgent = new http.Agent({ keepAlive: true });
+    }
+    this.fireblocksApiClient = new Fireblocks({
+      apiKey: config.apiKey,
+      secretKey: this.parsePrivateKey(config.privateKey),
+      basePath: this.normalizeApiBaseUrl(config.apiBaseUrl || ApiBaseUrl.Production),
+      additionalOptions: {
         userAgent: this.getUserAgent(),
-        httpsAgent: this?.agent?.https
-      });
-    this.feeLevel = config.fallbackFeeLevel || FeeLevel.MEDIUM
+        baseOptions: {
+          httpsAgent: this?.agent?.https,
+        },
+      },
+    });
+    this.feeLevel = config.fallbackFeeLevel || FeeLevel.Medium
     this.note = config.note ?? 'Created by Fireblocks Web3 Provider'
     this.externalTxId = config.externalTxId;
     this.gaslessGasTankVaultId = config.gaslessGasTankVaultId
@@ -139,6 +156,15 @@ export class FireblocksWeb3Provider extends HttpProvider {
     })
   }
 
+  /** Append "/v1" if missing — ts-sdk requires it in basePath; legacy fireblocks-sdk appended it internally. */
+  private normalizeApiBaseUrl(url: string): string {
+    const trimmed = url.replace(/\/+$/, "")
+    // Only treat trailing "/vN" as a version segment when N is the entire last segment
+    // (avoids false positives like ".../v1/extra" matching mid-path /v1).
+    const lastSegment = trimmed.split("/").pop() || ""
+    return /^v\d+$/.test(lastSegment) ? trimmed : `${trimmed}/v1`
+  }
+
   private parsePrivateKey(privateKey: string): string {
     if (!privateKey) {
       throw Error(`privateKey is required in the fireblocks-web3-provider config`)
@@ -157,11 +183,15 @@ export class FireblocksWeb3Provider extends HttpProvider {
     } catch (error) {
       throw this.createError({ message: `Failed to populate asset and chain ID: ${error instanceof Error ? error.message : String(error)}` })
     }
-    const depositAddresses = await this.fireblocksApiClient.getPaginatedAddresses(this.gaslessGasTankVaultId!.toString(), this.assetId!)
-    if (!depositAddresses?.addresses || depositAddresses.addresses.length === 0) {
+    const depositAddressesResponse = await this.fireblocksApiClient.vaults.getVaultAccountAssetAddressesPaginated({
+      vaultAccountId: this.gaslessGasTankVaultId!.toString(),
+      assetId: this.assetId!,
+    })
+    const firstAddress = depositAddressesResponse.data?.addresses?.[0]?.address
+    if (!firstAddress) {
       throw Error(`Gasless gas tank vault not found (vault id: ${this.gaslessGasTankVaultId})`)
     }
-    this.gaslessGasTankVaultAddress = normalizeAddress(depositAddresses.addresses[0].address, this.assetId)
+    this.gaslessGasTankVaultAddress = normalizeAddress(firstAddress, this.assetId)
     this.accounts[this.gaslessGasTankVaultId!] = this.gaslessGasTankVaultAddress
   }
 
@@ -192,19 +222,23 @@ export class FireblocksWeb3Provider extends HttpProvider {
       throw this.createError({ message: `Failed to populate asset and chain ID: ${error instanceof Error ? error.message : String(error)}` })
     }
 
-    return (await this.fireblocksApiClient.getVaultAccountsWithPageInfo(
-      {
-        assetId: this.assetId,
-        orderBy: "ASC",
-        limit: 20,
-      })).accounts
-      .filter((x: any) => x.assets.some((a: any) => a.id == this.assetId))
+    const pagedResponse = await this.fireblocksApiClient.vaults.getPagedVaultAccounts({
+      assetId: this.assetId,
+      orderBy: "ASC",
+      limit: 20,
+    })
+    return (pagedResponse.data.accounts ?? [])
+      .filter((x: any) => x.assets?.some((a: any) => a.id == this.assetId))
       .map((x: any) => parseInt(x.id))
   }
 
   // Called by the constructor in case rpcUrl is provided, and chainId not
   private async populateAssetAndChainId() {
-    const chainId = (await util.promisify<any, any>(super.send).bind(this)(formatJsonRpcRequest('eth_chainId', []))).result
+    const chainId = (
+      await util.promisify<any, any>(this.forwardRpc).bind(this)(
+        formatJsonRpcRequest("eth_chainId", [])
+      )
+    ).result;
     this.chainId = Number(chainId)
 
     if (!this.assetId) {
@@ -235,17 +269,22 @@ export class FireblocksWeb3Provider extends HttpProvider {
     for (const vaultAccountId of this.vaultAccountIds) {
       let depositAddresses
       try {
-        depositAddresses = await this.fireblocksApiClient.getPaginatedAddresses(vaultAccountId.toString(), this.assetId!);
+        const response = await this.fireblocksApiClient.vaults.getVaultAccountAssetAddressesPaginated({
+          vaultAccountId: vaultAccountId.toString(),
+          assetId: this.assetId!,
+        });
+        depositAddresses = response.data;
       } catch (error) {
         throw this.createFireblocksError(error)
       }
 
-      if (this.config.vaultAccountIds && (!depositAddresses?.addresses || depositAddresses.addresses.length == 0)) {
+      const firstAddress = depositAddresses?.addresses?.[0]?.address;
+      if (this.config.vaultAccountIds && !firstAddress) {
         throw this.createError({ message: `No ${this.assetId} asset wallet found for vault account with id ${vaultAccountId}` })
       }
 
-      if (depositAddresses?.addresses?.length) {
-        this.accounts[vaultAccountId] = normalizeAddress(depositAddresses.addresses[0].address, this.assetId);
+      if (firstAddress) {
+        this.accounts[vaultAccountId] = normalizeAddress(firstAddress, this.assetId);
       }
     }
   }
@@ -260,12 +299,12 @@ export class FireblocksWeb3Provider extends HttpProvider {
     return this.createError({ message, code })
   }
 
-  private async getWhitelistedWallets(walletsPromise: Promise<any>, type: PeerType, assetId: string) {
+  private async getWhitelistedWallets(walletsPromise: Promise<any>, type: typeof TransferPeerPathType[keyof typeof TransferPeerPathType], assetId: string) {
     return (await walletsPromise).map((x: any) => ({
       type,
       id: x.id,
       name: x.name,
-      address: x.assets.find((a: any) => a.id == assetId)?.address,
+      address: x.assets?.find((a: any) => a.id == assetId)?.address,
     })).filter((x: any) => x.address)
   }
 
@@ -281,9 +320,12 @@ export class FireblocksWeb3Provider extends HttpProvider {
     }
 
     const [externalWallets, internalWallets, contractWallets] = await Promise.all([
-      this.getWhitelistedWallets(this.fireblocksApiClient.getExternalWallets(), PeerType.EXTERNAL_WALLET, this.assetId!),
-      this.getWhitelistedWallets(this.fireblocksApiClient.getInternalWallets(), PeerType.INTERNAL_WALLET, this.assetId!),
-      this.getWhitelistedWallets(this.fireblocksApiClient.getContractWallets(), PeerType.EXTERNAL_WALLET, this.assetId!),
+      this.getWhitelistedWallets(this.fireblocksApiClient.externalWallets.getExternalWallets().then(r => r.data), TransferPeerPathType.ExternalWallet, this.assetId!),
+      this.getWhitelistedWallets(this.fireblocksApiClient.internalWallets.getInternalWallets().then(r => r.data), TransferPeerPathType.InternalWallet, this.assetId!),
+      // Contracts intentionally mapped to ExternalWallet — preserves legacy fireblocks-sdk behavior
+      // (its PeerType enum had no CONTRACT value). ts-sdk adds TransferPeerPathType.Contract, but
+      // switching is a destination-resolution behavior change unrelated to the SDK migration.
+      this.getWhitelistedWallets(this.fireblocksApiClient.contracts.getContracts().then(r => r.data), TransferPeerPathType.ExternalWallet, this.assetId!),
     ])
 
     try {
@@ -293,7 +335,7 @@ export class FireblocksWeb3Provider extends HttpProvider {
     }
 
     const vaultWallets = Object.entries(this.accounts).map(([id, address]) => ({
-      type: PeerType.VAULT_ACCOUNT,
+      type: TransferPeerPathType.VaultAccount,
       id,
       address,
     }))
@@ -362,14 +404,14 @@ export class FireblocksWeb3Provider extends HttpProvider {
 
           case "personal_sign":
           case "eth_sign":
-            result = await this.createPersonalSign(payload.params[1], payload.params[0], TransactionOperation.TYPED_MESSAGE, RawMessageType.ETH_MESSAGE);
+            result = await this.createPersonalSign(payload.params[1], payload.params[0], TransactionOperation.TypedMessage, RawMessageType.ETH_MESSAGE);
             break;
 
           case "eth_signTypedData":
           case "eth_signTypedData_v1":
           case "eth_signTypedData_v3":
           case "eth_signTypedData_v4":
-            result = await this.createPersonalSign(payload.params[0], payload.params[1], TransactionOperation.TYPED_MESSAGE, RawMessageType.EIP712);
+            result = await this.createPersonalSign(payload.params[0], payload.params[1], TransactionOperation.TypedMessage, RawMessageType.EIP712);
             break;
 
           case "eth_signTypedData_v2":
@@ -381,7 +423,9 @@ export class FireblocksWeb3Provider extends HttpProvider {
             })
 
           default:
-            const jsonRpcResponse = await util.promisify<any, any>(super.send).bind(this)(payload)
+            const jsonRpcResponse = await util
+              .promisify<any, any>(this.forwardRpc)
+              .bind(this)(payload);
 
             if (jsonRpcResponse.error) {
               if (payload.method == 'eth_estimateGas') {
@@ -453,6 +497,81 @@ export class FireblocksWeb3Provider extends HttpProvider {
   ): void {
     this.send(payload, callback);
   }
+  public disconnect(): void {
+    // No-op, kept for compatibility with the former HttpProvider base class
+  }
+  public supportsSubscriptions(): boolean {
+    return false;
+  }
+  private isHttpsHost(): boolean {
+    return this.host.toLowerCase().startsWith("https:");
+  }
+  // Forwards a JSON-RPC payload to the node (rpcUrl) over HTTP(S)
+  private forwardRpc(
+    payload: any,
+    callback: (error: any, response: any) => void
+  ): void {
+    const headers: { [name: string]: string } = {};
+    this.headers.forEach((header) => {
+      headers[header.name] = header.value;
+    });
+    if (!headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    // Identify the SDK to the node. Only the SDK name and version are sent: the user-supplied
+    // config.userAgent prefix (see getUserAgent()) is not shared with third-party RPC providers.
+    if (!headers["User-Agent"]) {
+      headers["User-Agent"] = `fireblocks-web3-provider/${SDK_VERSION}`;
+    }
+    axios
+      .post(this.host, JSON.stringify(payload), {
+        headers,
+        httpAgent: this.agent ? this.agent.http : this.httpAgent,
+        httpsAgent: this.agent ? this.agent.https : this.httpsAgent,
+        // The node's JSON-RPC error body must be delivered whatever the HTTP status
+        validateStatus: () => true,
+        // Parse the body explicitly, axios otherwise returns invalid JSON as a string
+        transformResponse: (data) => data,
+        // Proxying is configured through proxyPath only, never through environment variables
+        proxy: false,
+      })
+      .then(
+        (response) => {
+          let body: any;
+          try {
+            body = JSON.parse(response.data);
+          } catch {
+            // A gateway or load balancer can answer with a large HTML page, so keep only the start of it
+            const text = String(response.data);
+            const max = MAX_INVALID_RESPONSE_CHARS;
+            const start = JSON.stringify(text.slice(0, max));
+            const more = text.length > max ? "…" : "";
+            callback(
+              new Error(`Invalid JSON RPC response: ${start}${more}`),
+              undefined
+            );
+            return;
+          }
+          callback(null, body);
+        },
+        (cause: any) => {
+          // The message stays the same as before, but keep the reason (DNS, TLS, proxy 407, timeout, ...) so that
+          // misconfigurations can be debugged. Only the code and message are kept: the axios error itself also holds
+          // the request headers, which may include credentials.
+          const code = cause && cause.code;
+          const reason: any = new Error(String(cause && cause.message));
+          reason.code = code;
+          const error: any = new Error(
+            `CONNECTION ERROR: Couldn't connect to node ${this.host}.`
+          );
+          error.cause = reason;
+          logRequestsAndResponses(
+            `Could not connect to the node: code=${code} message=${reason.message}`
+          );
+          callback(error, undefined);
+        }
+      );
+  }
 
   public async request(
     args: RequestArguments
@@ -463,7 +582,7 @@ export class FireblocksWeb3Provider extends HttpProvider {
   private getDestination(address: string): DestinationTransferPeerPath {
     if (this.oneTimeAddressesEnabled) {
       return {
-        type: PeerType.ONE_TIME_ADDRESS,
+        type: TransferPeerPathType.OneTimeAddress,
         oneTimeAddress: {
           address: address || "0x0" // 0x0 for contract creation transactions
         }
@@ -479,7 +598,7 @@ export class FireblocksWeb3Provider extends HttpProvider {
       }
 
       return {
-        type: whitelistedDestination.type as PeerType,
+        type: whitelistedDestination.type as typeof TransferPeerPathType[keyof typeof TransferPeerPathType],
         id: whitelistedDestination.id,
       }
     }
@@ -563,18 +682,18 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
     const vaultAccountId = this.getVaultAccountIdAndValidateExistence(transaction.from, `Transaction sent from an unsupported address: `);
 
     const { gas, gasPrice, maxPriorityFeePerGas, maxFeePerGas } = transaction;
-    const fee = formatUnits(gasPrice || 0, "gwei");
-    const maxFee = formatUnits(maxFeePerGas || 0, "gwei");
-    const priorityFee = formatUnits(maxPriorityFeePerGas || 0, "gwei");
+    const fee = ethers.formatUnits(gasPrice || 0, "gwei");
+    const maxFee = ethers.formatUnits(maxFeePerGas || 0, "gwei");
+    const priorityFee = ethers.formatUnits(maxPriorityFeePerGas || 0, "gwei");
     // if both are provided prefer eip 1559 fees
     const isEip1559Fees: boolean = (Boolean(maxFee) && Boolean(maxPriorityFeePerGas) && Boolean(gas));
     const isLegacyFees: boolean = (Boolean(gasPrice) && Boolean(gas)) && !isEip1559Fees;
 
-    const transactionArguments: TransactionArguments = {
-      operation: transaction.data ? TransactionOperation.CONTRACT_CALL : TransactionOperation.TRANSFER,
+    const transactionArguments: TransactionRequest = {
+      operation: transaction.data ? TransactionOperation.ContractCall : TransactionOperation.Transfer,
       assetId: this.assetId,
       source: {
-        type: PeerType.VAULT_ACCOUNT,
+        type: TransferPeerPathType.VaultAccount,
         id: vaultAccountId.toString(),
       },
       fee: isLegacyFees ? fee : undefined,
@@ -585,7 +704,7 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
       destination: this.getDestination(transaction.to),
       note: this.note,
       externalTxId: !this.externalTxId ? undefined : (typeof this.externalTxId == 'function' ? this.externalTxId() : this.externalTxId),
-      amount: formatEther(transaction.value?.toString() || "0"),
+      amount: ethers.formatEther(transaction.value?.toString() || "0"),
       extraParameters: transaction.data ? {
         contractCallData: transaction.data
       } : undefined,
@@ -596,7 +715,7 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
     return createTransactionResponse.txHash;
   }
 
-  private async createPersonalSign(address: string, content: any, operation: TransactionOperation, type: RawMessageType): Promise<string> {
+  private async createPersonalSign(address: string, content: any, operation: typeof TransactionOperation[keyof typeof TransactionOperation], type: RawMessageType): Promise<string> {
     await this.initialized()
     const vaultAccountId = this.getVaultAccountIdAndValidateExistence(address, `Signature request from an unsupported address: `);
 
@@ -613,7 +732,7 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
     }
 
     let message;
-    if (operation === TransactionOperation.TYPED_MESSAGE) {
+    if (operation === TransactionOperation.TypedMessage) {
       message = {
         content: finalContent,
         index: 0,
@@ -625,11 +744,11 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
       };
     }
 
-    const transactionArguments: TransactionArguments = {
+    const transactionArguments: TransactionRequest = {
       operation: operation,
       assetId: this.assetId,
       source: {
-        type: PeerType.VAULT_ACCOUNT,
+        type: TransferPeerPathType.VaultAccount,
         id: vaultAccountId.toString(),
       },
       note: this.note,
@@ -643,27 +762,42 @@ Available addresses: ${Object.values(this.accounts).join(', ')}.`
 
     const txInfo = await this.createTransaction(transactionArguments);
 
-    const sig = txInfo!.signedMessages![0].signature;
+    const sig = txInfo!.signedMessages![0].signature!;
     const v = 27 + sig.v!;
     return "0x" + sig.r + sig.s + v.toString(16);
   }
 
-  private async createTransaction(transactionArguments: TransactionArguments): Promise<TransactionResponse> {
-    const { id } = await this.fireblocksApiClient.createTransaction(transactionArguments);
+  private async createTransaction(transactionRequest: TransactionRequest): Promise<TransactionResponse> {
+    const createResponse = await this.fireblocksApiClient.transactions.createTransaction({ transactionRequest });
+    const id = createResponse.data.id;
+    if (!id) {
+      throw this.createError({ message: 'Fireblocks did not return a transaction id' });
+    }
 
     let txInfo: TransactionResponse;
-    let currentStatus: TransactionStatus = TransactionStatus.SUBMITTED;
+    let currentStatus: TransactionStateEnum = TransactionStateEnum.Submitted;
+    let consecutiveErrors = 0;
+    const MAX_CONSECUTIVE_POLLING_ERRORS = 5;
 
     while (!FINAL_TRANSACTION_STATES.includes(currentStatus)) {
       try {
-        txInfo = await this.fireblocksApiClient.getTransactionById(id);
+        const txResponse = await this.fireblocksApiClient.transactions.getTransaction({ txId: id });
+        txInfo = txResponse.data;
+        consecutiveErrors = 0;
 
-        if (currentStatus != txInfo.status) {
-          logTransactionStatusChange(`Fireblocks transaction ${txInfo.id} changed status from ${currentStatus} to ${txInfo.status} ${txInfo.subStatus ? `(${txInfo.subStatus})` : ''}`)
+        const nextStatus = txInfo.status as TransactionStateEnum;
+        if (currentStatus != nextStatus) {
+          logTransactionStatusChange(`Fireblocks transaction ${txInfo.id} changed status from ${currentStatus} to ${nextStatus} ${txInfo.subStatus ? `(${txInfo.subStatus})` : ''}`)
         }
-        currentStatus = txInfo.status;
+        currentStatus = nextStatus;
+        if (FINAL_TRANSACTION_STATES.includes(currentStatus)) break;
       } catch (err) {
-        console.error(this.createFireblocksError(err));
+        consecutiveErrors++;
+        const wrappedError = this.createFireblocksError(err);
+        console.error(wrappedError);
+        if (consecutiveErrors >= MAX_CONSECUTIVE_POLLING_ERRORS) {
+          throw wrappedError;
+        }
       }
       await new Promise(r => setTimeout(r, this.pollingInterval));
     }

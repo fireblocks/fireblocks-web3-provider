@@ -1,4 +1,4 @@
-import { TransactionStatus } from "fireblocks-sdk";
+import { TransactionStateEnum } from "@fireblocks/ts-sdk";
 import { ChainId, Asset } from "./types";
 
 export const ASSETS: { [key: string]: Asset } = {
@@ -12,9 +12,9 @@ export const ASSETS: { [key: string]: Asset } = {
   [ChainId.HOODI]: { assetId: 'ETH_TEST_HOODI', rpcUrl: "https://ethereum-hoodi-rpc.publicnode.com" },
   [ChainId.BSC]: { assetId: 'BNB_BSC', rpcUrl: "https://bsc-dataseed.binance.org" },
   [ChainId.BSC_TEST]: { assetId: 'BNB_TEST', rpcUrl: "https://data-seed-prebsc-1-s1.binance.org:8545" },
-  [ChainId.POLYGON]: { assetId: 'MATIC_POLYGON', rpcUrl: "https://polygon-rpc.com" },
+  [ChainId.POLYGON]: { assetId: 'MATIC_POLYGON', rpcUrl: "https://polygon-bor-rpc.publicnode.com" },
   [ChainId.POLYGON_TEST]: { assetId: 'MATIC_POLYGON_MUMBAI', rpcUrl: "https://rpc-mumbai.maticvigil.com" },
-  [ChainId.POLYGON_AMOY]: { assetId: 'AMOY_POLYGON_TEST', rpcUrl: "https://rpc-amoy.polygon.technology" },
+  [ChainId.POLYGON_AMOY]: { assetId: 'AMOY_POLYGON_TEST', rpcUrl: "https://polygon-amoy-bor-rpc.publicnode.com" },
   [ChainId.AVALANCHE]: { assetId: 'AVAX', rpcUrl: "https://api.avax.network/ext/bc/C/rpc" },
   [ChainId.AVALANCHE_TEST]: { assetId: 'AVAXTEST', rpcUrl: "https://api.avax-test.network/ext/bc/C/rpc" },
   [ChainId.MOONRIVER]: { assetId: 'MOVR_MOVR', rpcUrl: "https://rpc.moonriver.moonbeam.network" },
@@ -78,6 +78,9 @@ export const ASSETS: { [key: string]: Asset } = {
   [ChainId.PLUME]: {assetId: 'PLUME_PLUME', rpcUrl: "https://plume.drpc.org" },
   [ChainId.SOPHON]: {assetId: 'SOPHON', rpcUrl: "https://rpc.sophon.xyz" },
   [ChainId.ARC_TEST]: {assetId: 'ARC_TEST', rpcUrl: "https://rpc.testnet.arc.network" },
+  [ChainId.ROBINHOOD]: {assetId: 'ROBINHOOD', rpcUrl: "https://rpc.mainnet.chain.robinhood.com" },
+  [ChainId.ADI_CHAIN]: {assetId: 'ADI_CHAIN', rpcUrl: "https://rpc.adifoundation.ai" },
+  [ChainId.ADI_CHAIN_TEST]: {assetId: 'ADI_CHAIN_TEST', rpcUrl: "https://rpc.ab.testnet.adifoundation.ai" },
 }
 
 export const SIGNER_METHODS = [
@@ -93,20 +96,20 @@ export const SIGNER_METHODS = [
   "eth_signTransaction",
 ]
 
-export const FINAL_TRANSACTION_STATES = [
-  TransactionStatus.COMPLETED,
-  TransactionStatus.FAILED,
-  TransactionStatus.CANCELLED,
-  TransactionStatus.BLOCKED,
-  TransactionStatus.REJECTED,
-  TransactionStatus.BROADCASTING,
-  TransactionStatus.CONFIRMING,
+export const FINAL_TRANSACTION_STATES: TransactionStateEnum[] = [
+  TransactionStateEnum.Completed,
+  TransactionStateEnum.Failed,
+  TransactionStateEnum.Cancelled,
+  TransactionStateEnum.Blocked,
+  TransactionStateEnum.Rejected,
+  TransactionStateEnum.Broadcasting,
+  TransactionStateEnum.Confirming,
 ]
 
-export const FINAL_SUCCESSFUL_TRANSACTION_STATES = [
-  TransactionStatus.COMPLETED,
-  TransactionStatus.BROADCASTING,
-  TransactionStatus.CONFIRMING,
+export const FINAL_SUCCESSFUL_TRANSACTION_STATES: TransactionStateEnum[] = [
+  TransactionStateEnum.Completed,
+  TransactionStateEnum.Broadcasting,
+  TransactionStateEnum.Confirming,
 ]
 
 export const DEBUG_NAMESPACE = 'fireblocks-web3-provider'

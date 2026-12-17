@@ -1,5 +1,5 @@
-import { FeeLevel } from "fireblocks-sdk";
-import { AxiosProxyConfig } from "axios";
+import { FeeLevel } from "@fireblocks/ts-sdk";
+export { FeeLevel };
 
 export enum ChainId {
   MAINNET = 1,
@@ -78,6 +78,9 @@ export enum ChainId {
   PLUME = 98866,
   SOPHON = 50104,
   ARC_TEST = 5042002,
+  ROBINHOOD = 4663,
+  ADI_CHAIN = 36900,
+  ADI_CHAIN_TEST = 99999,
 }
 
 export enum ApiBaseUrl {
