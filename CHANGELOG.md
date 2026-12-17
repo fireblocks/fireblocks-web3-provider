@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file. Dates are displayed in UTC.
 
-#### Unreleased
+#### [v2.0.0](https://github.com/fireblocks/fireblocks-web3-provider/compare/v1.5.1...v2.0.0)
+
+> 17 December 2026
 
 **Breaking changes**
 
@@ -17,6 +19,10 @@ All notable changes to this project will be documented in this file. Dates are d
 - A connection failure keeps its message (`CONNECTION ERROR: Couldn't connect to node …`) and now also carries the underlying reason (DNS, TLS, proxy or timeout) as `error.cause`, with a `code` and a `message`. Only the code and message are included, not the request.
 - `provider.agent` is typed as `{ http: http.Agent; https: http.Agent }`, so a plain `http.Agent` / `https.Agent` can be assigned without a cast.
 - A scheme in capital letters in the `rpcUrl` (for example `HTTPS://…`) now gets the keep-alive HTTPS agent too.
+
+**Fixes**
+
+- Transaction polling now returns as soon as the transaction reaches a final status. Before, it waited one more polling interval before returning.
 
 **Security**
 
